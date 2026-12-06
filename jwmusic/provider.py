@@ -81,11 +81,11 @@ class JwMusicProvider(MusicProvider):
 
     async def loaded_in_mass(self) -> None:
         """Create the catalog cache now that mass.http_session is ready."""
-        self._catalog = CatalogCache(self.mass.http_session)
+        self._catalog = CatalogCache(self.mass.http_session, logger=self.logger)
 
     def _cache(self) -> CatalogCache:
         if self._catalog is None:
-            self._catalog = CatalogCache(self.mass.http_session)
+            self._catalog = CatalogCache(self.mass.http_session, logger=self.logger)
         return self._catalog
 
     # ---------- browse ----------
@@ -210,6 +210,10 @@ class JwMusicProvider(MusicProvider):
             pub, docid = decode_track_id(item_id)
         except ValueError as err:
             raise MediaNotFoundError(str(err)) from err
+        if pub not in CATEGORY_BY_PUB:
+            raise MediaNotFoundError(
+                f"Unknown album '{pub}' on track '{item_id}'"
+            )
         album = await self._cache().get(pub)
         for t in album.tracks:
             if t.docid == docid:

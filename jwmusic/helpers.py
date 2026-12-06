@@ -13,6 +13,7 @@ import logging
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 from aiohttp import ClientTimeout
 
@@ -20,6 +21,33 @@ from .constants import API_BASE, CATALOG_CACHE_TTL_SECONDS, DEFAULT_LANG
 
 if TYPE_CHECKING:
     from aiohttp import ClientSession
+
+
+# Hosts jw.org serves its public MP3 catalog from. The pub-media response
+# embeds the full URL for each track; we validate it against this list
+# before handing the URL on to Music Assistant so a compromised upstream
+# response can't talk MA into fetching an arbitrary address.
+_ALLOWED_AUDIO_HOSTS: tuple[str, ...] = (
+    "jw.org",
+    "www.jw.org",
+    "download-a.akamaihd.net",
+    "cfp2.jw-cdn.org",
+    "b.jw-cdn.org",
+    "a.jw-cdn.org",
+)
+
+
+def _url_is_allowed(url: str) -> bool:
+    """Return True if ``url`` is an https(s) URL on an allowed jw.org host."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    if host in _ALLOWED_AUDIO_HOSTS:
+        return True
+    return host.endswith(".jw.org") or host.endswith(".jw-cdn.org")
 
 
 @dataclass(frozen=True)
@@ -77,6 +105,10 @@ def _parse_entry(pub: str, index: int, entry: dict) -> JwTrack | None:
     url = file_obj.get("url")
     if not isinstance(url, str) or not url:
         return None
+    if not _url_is_allowed(url):
+        # Upstream handed us a URL that isn't on a known jw.org host — drop
+        # it rather than hand it on to Music Assistant.
+        return None
     track_image = entry.get("trackImage")
     image_url: str | None = None
     if isinstance(track_image, dict):
@@ -88,6 +120,10 @@ def _parse_entry(pub: str, index: int, entry: dict) -> JwTrack | None:
     # The "t" prefix keeps the two id spaces apart so a future docid=42 and a
     # track-number 42 never collide.
     track_number = _parse_int(entry.get("track"), default=index)
+    if track_number <= 0:
+        # entry.get("track") was a valid 0 (or negative) — _parse_int only
+        # falls back to ``index`` on TypeError/ValueError, so we re-check.
+        track_number = index
     raw_docid = entry.get("docid")
     docid = str(raw_docid) if raw_docid else f"t{track_number}"
     return JwTrack(
@@ -146,8 +182,13 @@ class CatalogCache:
     cache window.
     """
 
-    def __init__(self, session: ClientSession) -> None:
+    def __init__(
+        self,
+        session: ClientSession,
+        logger: logging.Logger | None = None,
+    ) -> None:
         self._session = session
+        self._logger = logger or logging.getLogger(__name__)
         self._entries: dict[str, tuple[float, JwAlbum]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
@@ -185,7 +226,7 @@ class CatalogCache:
         out: list[JwAlbum] = []
         for pub, result in zip(pubs, results, strict=True):
             if isinstance(result, BaseException):
-                logging.getLogger("music_assistant.jwmusic").warning(
+                self._logger.warning(
                     "Skipping publication %r — fetch failed: %s", pub, result
                 )
                 continue
@@ -195,6 +236,7 @@ class CatalogCache:
     def invalidate(self) -> None:
         """Drop all cached entries (operator-visible via a provider reload)."""
         self._entries.clear()
+        self._locks.clear()
 
 
 def encode_track_id(pub: str, docid: str) -> str:
