@@ -1,4 +1,4 @@
-"""JW.org Music provider package."""
+"""JW Music provider package."""
 
 from __future__ import annotations
 

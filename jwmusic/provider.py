@@ -1,4 +1,4 @@
-"""JW.org Music provider for Music Assistant.
+"""JW Music provider for Music Assistant.
 
 Serves the public music catalog from jw.org as a browsable and searchable
 set of albums and tracks. Fetches each publication's track list from the
