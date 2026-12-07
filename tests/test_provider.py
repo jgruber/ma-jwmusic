@@ -1,6 +1,6 @@
 """Tests of the provider, loaded by a real server."""
 
-from music_assistant_models.enums import MediaType, ProviderTier
+from music_assistant_models.enums import MediaType, ProviderTier, StreamType
 from music_assistant_models.media_items import Track
 
 from music_assistant.mass import MusicAssistant
@@ -14,11 +14,16 @@ async def test_provider_loads(mass: MusicAssistant) -> None:
 
 
 async def test_search_and_stream(mass: MusicAssistant) -> None:
-    """An added provider finds a track and streams its audio.
+    """
+    An added provider finds a track and resolves it to a fetchable HTTP URL.
 
     JW Music serves a real public catalog from jw.org — the exact track
     that tops a given search is a function of the live catalog, so verify
-    shape and that bytes arrive rather than identity.
+    shape rather than identity. The provider returns StreamDetails with
+    stream_type=HTTP, so audio playback is delegated to MA's HTTP streamer
+    (not to the provider's own get_audio_stream, which the HTTP path
+    does not need and does not implement); the test asserts that the
+    resolved URL actually serves bytes.
     """
     step = await mass.config.setup_provider(DOMAIN)
     assert step.result is not None
@@ -32,7 +37,13 @@ async def test_search_and_stream(mass: MusicAssistant) -> None:
     assert isinstance(track, Track)
 
     details = await provider.get_stream_details(track.item_id, MediaType.TRACK)
-    audio = provider.get_audio_stream(details)
-    chunk = await anext(audio)
-    await audio.aclose()
-    assert len(chunk) > 0, "first audio chunk was empty"
+    assert details.stream_type is StreamType.HTTP
+    # StreamDetails.path is str | list[MultiPartPath]; StreamType.HTTP always
+    # resolves to a single str URL (multi-part is a different stream_type).
+    assert isinstance(details.path, str)
+    assert details.path, "resolved StreamDetails had no URL"
+
+    async with mass.http_session.get(details.path) as response:
+        response.raise_for_status()
+        chunk = await response.content.read(1024)
+    assert len(chunk) > 0, "HTTP fetch of the stream URL returned no bytes"
