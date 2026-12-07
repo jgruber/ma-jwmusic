@@ -1,4 +1,5 @@
-"""JW Music provider for Music Assistant.
+"""
+JW Music provider for Music Assistant.
 
 Serves the public music catalog from jw.org as a browsable and searchable
 set of albums and tracks. Fetches each publication's track list from the
@@ -14,7 +15,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from music_assistant.models.music_provider import MusicProvider
 from music_assistant_models.enums import (
     AlbumType,
     ContentType,
@@ -39,16 +39,19 @@ from music_assistant_models.media_items import (
 )
 from music_assistant_models.streamdetails import StreamDetails
 
+from music_assistant.models.music_provider import MusicProvider
+
 from .constants import CATEGORIES, CATEGORY_BY_PUB, PUBLISHER
 from .helpers import CatalogCache, JwAlbum, JwTrack, decode_track_id, encode_track_id
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from music_assistant.mass import MusicAssistant
-    from music_assistant.models import ProviderInstanceType
     from music_assistant_models.config_entries import ProviderConfig
     from music_assistant_models.provider import ProviderManifest
+
+    from music_assistant.mass import MusicAssistant
+    from music_assistant.models import ProviderInstanceType
 
 
 SUPPORTED_FEATURES = {
@@ -90,9 +93,7 @@ class JwMusicProvider(MusicProvider):
 
     # ---------- browse ----------
 
-    async def browse(
-        self, path: str
-    ) -> Sequence[MediaItemType | ItemMapping | BrowseFolder]:
+    async def browse(self, path: str) -> Sequence[MediaItemType | ItemMapping | BrowseFolder]:
         """
         Browse into the provider.
 
@@ -144,27 +145,35 @@ class JwMusicProvider(MusicProvider):
         albums = await self._cache().get_many([c.pub for c in CATEGORIES])
         results = SearchResults()
         if want_albums:
-            matched_albums: list[Album] = []
-            for album in albums:
-                display = CATEGORY_BY_PUB.get(album.pub)
-                display_name = display.name if display else album.name
-                if query in display_name.lower() or query in album.name.lower():
-                    matched_albums.append(self._album_full(album))
-                if len(matched_albums) >= limit:
-                    break
-            results.albums = UniqueList(matched_albums)
+            results.albums = UniqueList(self._search_albums(albums, query, limit))
         if want_tracks:
-            matched_tracks: list[Track] = []
-            for album in albums:
-                for t in album.tracks:
-                    if query in t.title.lower():
-                        matched_tracks.append(self._track_full(album, t))
-                        if len(matched_tracks) >= limit:
-                            break
-                if len(matched_tracks) >= limit:
-                    break
-            results.tracks = UniqueList(matched_tracks)
+            results.tracks = UniqueList(self._search_tracks(albums, query, limit))
         return results
+
+    def _search_albums(self, albums: list[JwAlbum], query: str, limit: int) -> list[Album]:
+        """Return albums whose display or short name contains ``query``, up to ``limit``."""
+        matched: list[Album] = []
+        for album in albums:
+            display = CATEGORY_BY_PUB.get(album.pub)
+            display_name = display.name if display else album.name
+            if query in display_name.lower() or query in album.name.lower():
+                matched.append(self._album_full(album))
+            if len(matched) >= limit:
+                break
+        return matched
+
+    def _search_tracks(self, albums: list[JwAlbum], query: str, limit: int) -> list[Track]:
+        """Return tracks whose title contains ``query``, up to ``limit``, across all albums."""
+        matched: list[Track] = []
+        for album in albums:
+            for t in album.tracks:
+                if query in t.title.lower():
+                    matched.append(self._track_full(album, t))
+                    if len(matched) >= limit:
+                        break
+            if len(matched) >= limit:
+                break
+        return matched
 
     # ---------- item lookups ----------
 
@@ -189,9 +198,7 @@ class JwMusicProvider(MusicProvider):
         except ValueError as err:
             raise MediaNotFoundError(str(err)) from err
         if pub not in CATEGORY_BY_PUB:
-            raise MediaNotFoundError(
-                f"Unknown album '{pub}' on track '{prov_track_id}'"
-            )
+            raise MediaNotFoundError(f"Unknown album '{pub}' on track '{prov_track_id}'")
         album = await self._cache().get(pub)
         for t in album.tracks:
             if t.docid == docid:
@@ -200,9 +207,7 @@ class JwMusicProvider(MusicProvider):
 
     # ---------- streaming ----------
 
-    async def get_stream_details(
-        self, item_id: str, media_type: MediaType
-    ) -> StreamDetails:
+    async def get_stream_details(self, item_id: str, media_type: MediaType) -> StreamDetails:
         """Resolve a track id to its direct MP3 URL."""
         if media_type != MediaType.TRACK:
             raise MediaNotFoundError(f"Unsupported media type {media_type}")
@@ -211,9 +216,7 @@ class JwMusicProvider(MusicProvider):
         except ValueError as err:
             raise MediaNotFoundError(str(err)) from err
         if pub not in CATEGORY_BY_PUB:
-            raise MediaNotFoundError(
-                f"Unknown album '{pub}' on track '{item_id}'"
-            )
+            raise MediaNotFoundError(f"Unknown album '{pub}' on track '{item_id}'")
         album = await self._cache().get(pub)
         for t in album.tracks:
             if t.docid == docid:
@@ -241,7 +244,7 @@ class JwMusicProvider(MusicProvider):
         return category.name if category else (album.name or album.pub)
 
     def _album_artist(self) -> Artist:
-        """A single stable "artist" for every album — the publisher."""
+        """Return a single stable "artist" for every album — the publisher."""
         return Artist(
             item_id=self.domain,
             provider=self.instance_id,
@@ -301,7 +304,7 @@ class JwMusicProvider(MusicProvider):
             item_id=item_id,
             provider=self.instance_id,
             name=track.title or f"Track {track.track_number}",
-            duration=track.duration or None,
+            duration=float(track.duration) if track.duration else 0.0,
             artists=UniqueList([self._album_artist()]),
             provider_mappings={
                 ProviderMapping(
@@ -309,15 +312,13 @@ class JwMusicProvider(MusicProvider):
                     provider_domain=self.domain,
                     provider_instance=self.instance_id,
                     audio_format=AudioFormat(
-                        content_type=ContentType.try_parse(
-                            track.mimetype or "audio/mpeg"
-                        ),
+                        content_type=ContentType.try_parse(track.mimetype or "audio/mpeg"),
                         bit_rate=track.bitrate_kbps or 128,
                     ),
                 )
             },
         )
-        result.track_number = track.track_number or None
+        result.track_number = track.track_number or 0
         # track.album is an ItemMapping (lightweight pointer), not a full Album.
         result.album = ItemMapping(
             media_type=MediaType.ALBUM,

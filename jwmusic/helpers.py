@@ -1,4 +1,5 @@
-"""Thin async client over the jw.org pub-media endpoint.
+"""
+Thin async client over the jw.org pub-media endpoint.
 
 One call per publication fetches that publication's full MP3 track list —
 title, duration, bitrate, filesize, mimetype, direct URL — in a single JSON
@@ -12,7 +13,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from aiohttp import ClientTimeout
@@ -47,7 +48,7 @@ def _url_is_allowed(url: str) -> bool:
         return False
     if host in _ALLOWED_AUDIO_HOSTS:
         return True
-    return host.endswith(".jw.org") or host.endswith(".jw-cdn.org")
+    return host.endswith((".jw.org", ".jw-cdn.org"))
 
 
 @dataclass(frozen=True)
@@ -79,25 +80,25 @@ class JwAlbum:
 def _parse_int(value: object, default: int = 0) -> int:
     try:
         return int(float(value))  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
 
 
 def _parse_duration(value: object) -> int:
     try:
         return int(float(value))  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
 
 
 def _parse_bitrate(value: object) -> int | None:
     try:
         return int(float(value))  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
-def _parse_entry(pub: str, index: int, entry: dict) -> JwTrack | None:
+def _parse_entry(pub: str, index: int, entry: dict[str, Any]) -> JwTrack | None:
     """Flatten one API `files.E.MP3[]` entry into a JwTrack."""
     file_obj = entry.get("file")
     if not isinstance(file_obj, dict):
@@ -149,9 +150,7 @@ async def fetch_album(session: ClientSession, pub: str) -> JwAlbum:
         "fileformat": "MP3",
         "output": "json",
     }
-    async with session.get(
-        API_BASE, params=params, timeout=ClientTimeout(total=30)
-    ) as resp:
+    async with session.get(API_BASE, params=params, timeout=ClientTimeout(total=30)) as resp:
         resp.raise_for_status()
         data = await resp.json()
     pub_name = str(data.get("pubName") or "").strip()
@@ -169,13 +168,12 @@ async def fetch_album(session: ClientSession, pub: str) -> JwAlbum:
             continue
         if parsed := _parse_entry(pub, index, entry):
             tracks.append(parsed)
-    return JwAlbum(
-        pub=pub, name=pub_name, image_url=pub_image_url, tracks=tuple(tracks)
-    )
+    return JwAlbum(pub=pub, name=pub_name, image_url=pub_image_url, tracks=tuple(tracks))
 
 
 class CatalogCache:
-    """In-memory per-publication cache with a simple TTL.
+    """
+    In-memory per-publication cache with a simple TTL.
 
     One lock per pub de-dupes concurrent cold fetches so a burst of search
     requests still only hits the pub-media endpoint once per publication per
@@ -187,6 +185,7 @@ class CatalogCache:
         session: ClientSession,
         logger: logging.Logger | None = None,
     ) -> None:
+        """Hold an HTTP session and empty per-pub entry and lock maps."""
         self._session = session
         self._logger = logger or logging.getLogger(__name__)
         self._entries: dict[str, tuple[float, JwAlbum]] = {}
@@ -214,21 +213,18 @@ class CatalogCache:
             return album
 
     async def get_many(self, pubs: list[str]) -> list[JwAlbum]:
-        """Fetch many publications concurrently; skip pubs whose fetch fails.
+        """
+        Fetch many publications concurrently; skip pubs whose fetch fails.
 
         A single pub-media endpoint returning 404 (the publication has no MP3
         release, or jw.org retired it) must not take down the whole browse.
         We log at WARNING and drop that one pub from the returned list.
         """
-        results = await asyncio.gather(
-            *(self.get(p) for p in pubs), return_exceptions=True
-        )
+        results = await asyncio.gather(*(self.get(p) for p in pubs), return_exceptions=True)
         out: list[JwAlbum] = []
         for pub, result in zip(pubs, results, strict=True):
             if isinstance(result, BaseException):
-                self._logger.warning(
-                    "Skipping publication %r — fetch failed: %s", pub, result
-                )
+                self._logger.warning("Skipping publication %r — fetch failed: %s", pub, result)
                 continue
             out.append(result)
         return out

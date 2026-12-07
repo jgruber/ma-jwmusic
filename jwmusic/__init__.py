@@ -13,7 +13,8 @@ __all__ = ["setup"]
 
 
 async def get_config_entries(*_: object, **__: object) -> tuple[ConfigEntry, ...]:
-    """Return the config entries exposed in Music Assistant's setup UI.
+    """
+    Return the config entries exposed in Music Assistant's setup UI.
 
     The provider has nothing to configure — it serves a public catalog over
     HTTP with no authentication — but the loader expects this symbol, so

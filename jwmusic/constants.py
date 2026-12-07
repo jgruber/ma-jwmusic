@@ -1,4 +1,5 @@
-"""Constants for the jwmusic provider.
+"""
+Constants for the jwmusic provider.
 
 Each entry below is one of the publications surfaced at
 jw.org/en/library/music-songs/ — mirroring the top-level cards shown
