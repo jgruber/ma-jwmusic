@@ -73,3 +73,26 @@ async def test_get_artist_returns_publisher(mass: MusicAssistant) -> None:
 
     with pytest.raises(MediaNotFoundError):
         await provider.get_artist("some-other-id")
+
+
+async def test_search_includes_publisher_artist(mass: MusicAssistant) -> None:
+    """
+    A query that matches the publisher surfaces the artist card.
+
+    Every track and album lists one artist — the publisher. Before this
+    was added to ``search()``, a query like "Jehovah" returned only
+    albums and tracks; the artist tab in the UI stayed empty for this
+    provider while the other JW provider populated it. A query that does
+    not match the publisher must still return no artist.
+    """
+    step = await mass.config.setup_provider(DOMAIN)
+    assert step.result is not None
+    provider = mass.get_provider(step.result["instance_id"])
+    assert isinstance(provider, MusicProvider)
+
+    hit = await provider.search("jehovah", [MediaType.ARTIST])
+    assert len(hit.artists) == 1
+    assert isinstance(hit.artists[0], Artist)
+
+    miss = await provider.search("xyzzynothing", [MediaType.ARTIST])
+    assert not miss.artists

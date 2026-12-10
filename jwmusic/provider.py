@@ -131,19 +131,25 @@ class JwMusicProvider(MusicProvider):
         Dynamic substring search over every album's track list.
 
         First call warms the cache for every publication (concurrent); every
-        later call within the TTL filters cached entries in-memory. Album
-        matches are returned too so the user can jump into a publication by
-        name without first browsing.
+        later call within the TTL filters cached entries in-memory. Album,
+        track and artist matches are all returned so a query that matches
+        the publisher (e.g. "Jehovah") surfaces the artist card alongside
+        the matching tracks and albums.
         """
         query = search_query.strip().lower()
         if not query:
             return SearchResults()
         want_tracks = not media_types or MediaType.TRACK in media_types
         want_albums = not media_types or MediaType.ALBUM in media_types
-        if not (want_tracks or want_albums):
+        want_artists = not media_types or MediaType.ARTIST in media_types
+        if not (want_tracks or want_albums or want_artists):
             return SearchResults()
-        albums = await self._cache().get_many([c.pub for c in CATEGORIES])
         results = SearchResults()
+        if want_artists and query in PUBLISHER.lower():
+            results.artists = UniqueList([self._album_artist()])
+        if not (want_tracks or want_albums):
+            return results
+        albums = await self._cache().get_many([c.pub for c in CATEGORIES])
         if want_albums:
             results.albums = UniqueList(self._search_albums(albums, query, limit))
         if want_tracks:
