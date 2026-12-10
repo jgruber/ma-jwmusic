@@ -177,6 +177,19 @@ class JwMusicProvider(MusicProvider):
 
     # ---------- item lookups ----------
 
+    async def get_artist(self, prov_artist_id: str) -> Artist:
+        """
+        Return the single publisher artist every album and track points at.
+
+        Every ``_album_artist`` on this provider carries ``item_id=self.domain``
+        and the publisher name; MA calls ``get_artist`` unconditionally when
+        anything opens that artist card, so without this override the base
+        class raises ``NotImplementedError`` and the UI shows a toast.
+        """
+        if prov_artist_id != self.domain:
+            raise MediaNotFoundError(f"Unknown artist '{prov_artist_id}'")
+        return self._album_artist()
+
     async def get_album(self, prov_album_id: str) -> Album:
         """Return a full album object for the given pub code."""
         if prov_album_id not in CATEGORY_BY_PUB:

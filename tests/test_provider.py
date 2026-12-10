@@ -1,7 +1,9 @@
 """Tests of the provider, loaded by a real server."""
 
+import pytest
 from music_assistant_models.enums import MediaType, ProviderTier, StreamType
-from music_assistant_models.media_items import Track
+from music_assistant_models.errors import MediaNotFoundError
+from music_assistant_models.media_items import Artist, Track
 
 from music_assistant.mass import MusicAssistant
 from music_assistant.models.music_provider import MusicProvider
@@ -47,3 +49,27 @@ async def test_search_and_stream(mass: MusicAssistant) -> None:
         response.raise_for_status()
         chunk = await response.content.read(1024)
     assert len(chunk) > 0, "HTTP fetch of the stream URL returned no bytes"
+
+
+async def test_get_artist_returns_publisher(mass: MusicAssistant) -> None:
+    """
+    Opening the publisher artist card does not raise ``NotImplementedError``.
+
+    Every album and track this provider emits lists a single publisher
+    artist with ``item_id=self.domain``. MA's artist-detail path calls
+    ``provider.get_artist`` unconditionally, so a missing override surfaces
+    as an error toast in the UI. Also assert the unknown-id path raises
+    ``MediaNotFoundError`` (which MA suppresses to "not found") rather than
+    falling through to ``NotImplementedError``.
+    """
+    step = await mass.config.setup_provider(DOMAIN)
+    assert step.result is not None
+    provider = mass.get_provider(step.result["instance_id"])
+    assert isinstance(provider, MusicProvider)
+
+    artist = await provider.get_artist(provider.domain)
+    assert isinstance(artist, Artist)
+    assert artist.item_id == provider.domain
+
+    with pytest.raises(MediaNotFoundError):
+        await provider.get_artist("some-other-id")
